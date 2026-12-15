@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Brickbot card scanner</title>
+<style>
+:root{color-scheme:light;--bg:#fff3d6;--ink:#2b1630;--a:#c2185b;--b:#ffc531}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#22102a;--ink:#fff3d6}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px ui-rounded,system-ui,sans-serif;padding:env(safe-area-inset-top) 16px 32px;max-width:420px;margin:auto}
+h1{font-size:1.4rem}h2{font-size:1.05rem}
+#view{position:relative;aspect-ratio:5/7;background:#000;border:4px solid var(--a);border-radius:14px;overflow:hidden}
+video{width:100%;height:100%;object-fit:cover}
+#bot{position:absolute;left:15%;bottom:6%;width:70%;display:none}
+button{font:inherit;font-weight:700;padding:10px 14px;margin:4px 4px 0 0;border:0;border-radius:10px;background:var(--a);color:#fff}
+button.alt{background:var(--b);color:#2b1630}
+button:disabled{opacity:.35}
+#bot>*{transform-box:fill-box;transform-origin:50% 100%}
+.arm{transform-box:fill-box;transform-origin:50% 0}
+.dj #all{animation:bob .5s infinite alternate}.dj #r{animation:scratch .25s infinite alternate}
+.rock #all{animation:jump .5s infinite alternate}.rock #l{animation:strum .2s infinite alternate}
+.film #r{animation:wave .5s infinite alternate}.film #all{animation:sway 1s infinite alternate}
+.stunt #all{animation:flip 1.4s infinite;transform-origin:50% 50%}
+.rap #all{animation:sway .35s infinite alternate}.rap #l{animation:cross .35s infinite alternate}.rap #r{animation:cross .35s infinite alternate-reverse}
+#all{transform-box:fill-box;transform-origin:50% 100%}
+@keyframes bob{to{transform:translateY(8px)}}
+@keyframes jump{to{transform:translateY(-25px)}}
+@keyframes scratch{from{transform:rotate(-50deg)}to{transform:rotate(-80deg)}}
+@keyframes strum{from{transform:rotate(-20deg)}to{transform:rotate(-55deg)}}
+@keyframes wave{from{transform:rotate(-130deg)}to{transform:rotate(-170deg)}}
+@keyframes sway{from{transform:rotate(-10deg)}to{transform:rotate(10deg)}}
+@keyframes cross{from{transform:rotate(60deg)}to{transform:rotate(-60deg)}}
+@keyframes flip{to{transform:rotate(360deg)}}
+</style></head><body>
+<h1>Brickbot card scanner</h1>
+<div id="view"><video id="v" playsinline muted></video>
+<svg id="bot" viewBox="-30 -30 260 290" aria-label="dancing brick robot"><g id="all">
+<path stroke="#2b1630" stroke-width="12" d="M75 185v45M125 185v45"/>
+<rect x="55" y="225" width="35" height="14" fill="#2b1630"/><rect x="110" y="225" width="35" height="14" fill="#2b1630"/>
+<rect x="45" y="50" width="110" height="140" rx="8" fill="#d4492f" stroke="#fff" stroke-width="5"/>
+<path stroke="#fff" stroke-width="4" d="M45 130h110M45 160h110M100 130v30M72 160v30M128 160v30"/>
+<circle cx="78" cy="83" r="12" fill="#fff"/><circle cx="122" cy="83" r="12" fill="#fff"/><circle cx="78" cy="85" r="5"/><circle cx="122" cy="85" r="5"/>
+<path d="M75 105q25 22 50 0" fill="none" stroke="#fff" stroke-width="6"/>
+<path stroke="#2b1630" stroke-width="5" d="M100 50V25"/><circle cx="100" cy="18" r="11" fill="#ffc531"/>
+<rect id="l" class="arm" x="25" y="95" width="17" height="70" rx="8" fill="#ffc531"/>
+<rect id="r" class="arm" x="158" y="95" width="17" height="70" rx="8" fill="#ffc531"/>
+</g></svg></div>
+<p id="msg" role="status">Start the camera, then fill the frame with one card.</p>
+<button id="start">Start camera</button><button id="scan" disabled>Scan card</button>
+<h2>Teach a card (once each)</h2>
+<div id="teach"></div>
+<h2>Your routine</h2>
+<p>Tap a learned move to add it.</p>
+<div id="moves"></div>
+<p id="list">Empty</p>
+<button id="play" class="alt">Play routine</button><button id="clear" class="alt">Clear</button>
+<script>
+const C=[[141,'DJ','dj'],[142,'Rockstar','rock'],[143,'Film star','film'],[144,'Stuntman','stunt'],[145,'Rapper','rap']];
+const $=id=>document.getElementById(id),v=$('v'),bot=$('bot');
+let seen={},routine=[],timer;
+try{seen=JSON.parse(localStorage.getItem('brickbot')||'{}')}catch(e){}
+const say=t=>$('msg').textContent=t;
+function sig(z){ // grey thumbnail of the framed card, zoomed by z
+  const c=document.createElement('canvas');c.width=40;c.height=56;
+  const g=c.getContext('2d',{willReadFrequently:true});
+  let w=v.videoWidth,h=v.videoHeight;
+  if(w/h>5/7)w=h*5/7;else h=w*7/5;
+  w/=z;h/=z;
+  g.drawImage(v,(v.videoWidth-w)/2,(v.videoHeight-h)/2,w,h,0,0,40,56);
+  const d=g.getImageData(0,0,40,56).data,a=[];
+  for(let i=0;i<d.length;i+=4)a.push(Math.round(.3*d[i]+.6*d[i+1]+.1*d[i+2]));
+  return a;
+}
+function like(a,b){ // best correlation over small shifts
+  let best=-1;
+  for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){
+    let n=0,x=0,y=0,xx=0,yy=0,xy=0;
+    for(let r=4;r<52;r++)for(let c=4;c<36;c++){
+      const p=a[r*40+c],q=b[(r+dy)*40+c+dx];n++;x+=p;y+=q;xx+=p*p;yy+=q*q;xy+=p*q;
+    }
+    const s=(n*xy-x*y)/Math.sqrt((n*xx-x*x)*(n*yy-y*y)||1);
+    if(s>best)best=s;
+  }
+  return best;
+}
+function dance(k){bot.style.display='block';bot.setAttribute('class',k)}
+function draw(){
+  $('teach').innerHTML='';$('moves').innerHTML='';
+  C.forEach(([n,name,k])=>{
+    const t=document.createElement('button');t.className='alt';
+    t.textContent=(seen[n]?'✓ ':'')+n;
+    t.onclick=()=>{
+      if(!v.videoWidth)return say('Start the camera first.');
+      seen[n]=sig(1);
+      try{localStorage.setItem('brickbot',JSON.stringify(seen))}catch(e){}
+      say('Learned card '+n+', '+name+'.');dance(k);draw();
+    };
+    $('teach').append(t);
+    const m=document.createElement('button');m.textContent=name;m.disabled=!seen[n];
+    m.onclick=()=>{routine.push([name,k]);list()};
+    $('moves').append(m);
+  });
+}
+function list(){$('list').textContent=routine.map(r=>r[0]).join(', ')||'Empty'}
+$('start').onclick=async()=>{
+  try{
+    v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    await v.play();$('scan').disabled=false;say('Camera on. Fill the frame with one card.');
+  }catch(e){say('No camera. Open this page over https in Safari and allow camera access.')}
+};
+$('scan').onclick=()=>{
+  clearInterval(timer);bot.style.display='none';
+  const shots=[.92,1,1.1].map(sig);
+  const found=C.filter(c=>seen[c[0]]).map(c=>[Math.max(...shots.map(s=>like(s,seen[c[0]]))),c]).sort((a,b)=>b[0]-a[0])[0];
+  if(!found)return say('Teach at least one card first.');
+  if(found[0]<.55)return say('Not sure which card. Hold it flat, fill the frame and try again.');
+  const [n,name,k]=found[1];dance(k);say('Card '+n+': '+name+'!');
+};
+$('play').onclick=()=>{
+  if(!routine.length)return say('Add a move to your routine first.');
+  clearInterval(timer);let i=0;
+  const step=()=>{if(i>=routine.length)return clearInterval(timer);dance(routine[i][1]);say(routine[i++][0])};
+  step();timer=setInterval(step,2800);scrollTo(0,0);
+};
+$('clear').onclick=()=>{routine=[];clearInterval(timer);list()};
+draw();
+</script></body></html>
